@@ -170,28 +170,31 @@ contract CreditPoolLeverageExtension is ICreditPoolExtension, ICreditPoolConstan
         CommonParams calldata common = params.common;
         _validatePool(common);
         uint128 debtBefore = common.pool.debtOf(common.market, msg.sender);
-        if (params.debtToRepay == 0 || params.debtToRepay >= debtBefore || params.recipient == address(0))
+        if (params.debtToRepay == 0 || params.debtToRepay > debtBefore || params.recipient == address(0))
             revert InvalidPositionParams();
         uint128 collateralBefore = common.pool.collateralOf(common.market, msg.sender);
         // Withdraw the repaid fraction, rounding down to leave any indivisible collateral in the pool.
         uint128 collateralToWithdraw = uint128(uint256(collateralBefore) * params.debtToRepay / debtBefore);
         if (params.minCollateralOut == 0 || params.minCollateralOut >= collateralToWithdraw) revert InvalidPositionParams();
 
-        uint256 hfBefore = common.pool.getHealthFactor(common.market, msg.sender);
+        uint128 remainingDebt = debtBefore - params.debtToRepay;
+        uint256 hfBefore = remainingDebt != 0 ? common.pool.getHealthFactor(common.market, msg.sender) : 0;
         FlashLoanContext memory context = _flashLoanContext(common.pool, common.market, params.debtToRepay);
         RepayAmounts memory amounts = RepayAmounts(collateralToWithdraw, params.minCollateralOut, params.recipient);
         _flashLoan(context, common.flashLender, Operation.Repay, common.swap, abi.encode(amounts));
 
-        if (common.pool.debtOf(common.market, msg.sender) != debtBefore - params.debtToRepay ||
+        if (common.pool.debtOf(common.market, msg.sender) != remainingDebt ||
             common.pool.collateralOf(common.market, msg.sender) != collateralBefore - collateralToWithdraw)
             revert UnexpectedPositionAfterRepayment();
 
-        uint256 hfAfter = common.pool.getHealthFactor(common.market, msg.sender);
-        uint256 minimum = Math.max(UNIT, common.minHealthFactor);
-        if (hfAfter < minimum) revert InsufficientHealthFactor(minimum, hfAfter);
-        // The pool rounds the collateral value before dividing by debt.
-        uint256 hfDifference = hfAfter > hfBefore ? hfAfter - hfBefore : hfBefore - hfAfter;
-        if (hfDifference > 1) revert HealthFactorChanged(hfBefore, hfAfter);
+        if (remainingDebt != 0) {
+            uint256 hfAfter = common.pool.getHealthFactor(common.market, msg.sender);
+            uint256 minimum = Math.max(UNIT, common.minHealthFactor);
+            if (hfAfter < minimum) revert InsufficientHealthFactor(minimum, hfAfter);
+            // The pool rounds the collateral value before dividing by debt.
+            uint256 hfDifference = hfAfter > hfBefore ? hfAfter - hfBefore : hfBefore - hfAfter;
+            if (hfDifference > 1) revert HealthFactorChanged(hfBefore, hfAfter);
+        }
     }
 
     function onMorphoFlashLoan(uint256 amount, bytes calldata data) external {

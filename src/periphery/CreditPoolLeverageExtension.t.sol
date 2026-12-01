@@ -266,6 +266,32 @@ contract CreditPoolLeverageExtensionTest is CreditPoolTestSuite {
         assertEq(asset.balanceOf(address(_extension)), 1e18);
     }
 
+    function test_reduce_position_closes_without_reading_health_factor() public {
+        _openPositionForRepayment();
+        vm.prank(address(_swapRouter)); asset.mint(8e18);
+        CreditPoolLeverageExtension.ReducePositionParams memory params =
+            _reduceParams(_repaymentSwap(88e18, 88e18, address(_extension)));
+        params.debtToRepay = 88e18;
+        params.common.minHealthFactor = 2e18;
+        vm.expectCall(address(pool), abi.encodeCall(pool.getHealthFactor, (markets[0], _user)), 0);
+        vm.expectCall(address(priceOracle), abi.encodeCall(priceOracle.getPrice, ()), 0);
+        vm.prank(_user); _extension.reducePosition(params);
+
+        assertEq(pool.debtOf(markets[0], _user), 0);
+        assertEq(pool.collateralOf(markets[0], _user), 0);
+        assertEq(collateral.balanceOf(_recipient), 92e18);
+        assertEq(asset.balanceOf(address(_lender)), 100e18);
+    }
+
+    function test_reduce_position_rejects_repayment_above_debt() public {
+        _openPositionForRepayment();
+        CreditPoolLeverageExtension.ReducePositionParams memory params =
+            _reduceParams(_repaymentSwap(88e18, 88e18, address(_extension)));
+        params.debtToRepay = 88e18 + 1;
+        vm.expectRevert(CreditPoolLeverageExtension.InvalidPositionParams.selector);
+        vm.prank(_user); _extension.reducePosition(params);
+    }
+
     function test_reduce_position_preserves_ltv_and_returns_excess_collateral() public {
         _openPositionForRepayment();
         CreditPoolLeverageExtension.ReducePositionParams memory params =
